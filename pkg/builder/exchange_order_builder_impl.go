@@ -238,3 +238,49 @@ func (e *ExchangeOrderBuilderImpl) buildPoly1271Signature(privateKey *ecdsa.Priv
 	out = binary.BigEndian.AppendUint16(out, uint16(len(orderTypeString)))
 	return out, nil
 }
+
+func (e *ExchangeOrderBuilderImpl) BuildPoly1271Digest(order *model.Order, contract model.VerifyingContract) (common.Hash, common.Hash, error) {
+	appDomainSep, ok := e.domainSeparators[contract]
+	if !ok {
+		return common.Hash{}, common.Hash{}, fmt.Errorf("unsupported verifying contract %d for chain %s", contract, e.chainID)
+	}
+
+	contentsHash, err := hashOrderStruct(order)
+	if err != nil {
+		return common.Hash{}, common.Hash{}, err
+	}
+
+	outerStructHash, err := eip712.HashStruct(typedDataSignArgs, []any{
+		typedDataSignTypeHash,
+		contentsHash,
+		depositwallet.DomainName,
+		depositwallet.DomainVersion,
+		e.chainID,
+		order.Signer, // verifyingContract = the deposit wallet itself
+		common.Hash{},
+	})
+	if err != nil {
+		return common.Hash{}, common.Hash{}, err
+	}
+
+	return eip712.HashFromStructHash(appDomainSep, outerStructHash), contentsHash, nil
+}
+
+func (e *ExchangeOrderBuilderImpl) BuildPoly1271Signature(
+	innerSig []byte,
+	contentsHash common.Hash,
+	contract model.VerifyingContract,
+) (model.OrderSignature, error) {
+	appDomainSep, ok := e.domainSeparators[contract]
+	if !ok {
+		return nil, fmt.Errorf("unsupported verifying contract %d for chain %s", contract, e.chainID)
+	}
+
+	out := make([]byte, 0, len(innerSig)+common.HashLength*2+len(orderTypeString)+2)
+	out = append(out, innerSig...)
+	out = append(out, appDomainSep[:]...)
+	out = append(out, contentsHash[:]...)
+	out = append(out, orderTypeString...)
+	out = binary.BigEndian.AppendUint16(out, uint16(len(orderTypeString)))
+	return out, nil
+}
